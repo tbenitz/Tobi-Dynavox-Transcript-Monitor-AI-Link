@@ -11,11 +11,11 @@ import (
 	"unsafe"
 )
 
-var tabs = []string{"1  Transcript", "2  Triggers", "3  Suggestions & AI", "4  Appearance"}
+var tabs = []string{"Transcript", "Triggers", "Suggestions & AI", "Appearance", "Output"}
 
 type settingsWindow struct {
 	hwnd, font, header uintptr
-	buttons            [4]uintptr
+	buttons            [5]uintptr
 	items              map[string]uintptr
 	pageHandles        []uintptr
 	page               int
@@ -47,7 +47,7 @@ func (a *app) openSettings() {
 	send(h, 0x30, s.header, 1)
 	place(h, 20*uiScale/96, px(12), px(670), px(33))
 	for i, name := range tabs {
-		s.buttons[i] = s.make(a, "BUTTON", name, 0x10000, 101+i, 20+172*i, 53, 165, 35, false)
+		s.buttons[i] = s.make(a, "BUTTON", name, 0x10000, 101+i, 20+138*i, 53, 132, 35, false)
 	}
 	s.make(a, "BUTTON", "Preview overlay", 0x10000, 110, 20, 480, 159, 40, false)
 	s.make(a, "BUTTON", "Cancel", 0x10000, 111, 481, 480, 100, 40, false)
@@ -138,7 +138,7 @@ func (s *settingsWindow) openPage(a *app, page int) {
 		s.note(a, "Set a title filter, such as TD Snap, to keep the shortcut from inserting into unrelated apps. AAC button macros can run AACLink.exe --toggle while the message bar still has focus.", 366, 67)
 	case 2:
 		s.combo(a, "mode", "Suggestion mode", c.Mode, 101, modes)
-		s.combo(a, "inject", "Text insertion", c.Injection, 136, []string{"Simulated typing", "Clipboard paste"})
+		s.note(a, "Set insertion or clipboard speech behavior in the Output tab.", 136, 31)
 		s.check(a, "space", "Add trailing space after a word", 173, c.Space)
 		s.check(a, "punct", "Add a period to replies without punctuation", 202, c.Punctuation)
 		s.check(a, "hide", "Dismiss after choosing a suggestion", 231, c.CloseAfter)
@@ -157,6 +157,13 @@ func (s *settingsWindow) openPage(a *app, page int) {
 		s.track(a, "font", "Button text size", 291, c.Font, 14, 34)
 		s.track(a, "gap", "Gap between buttons", 328, c.Gap, 4, 26)
 		s.note(a, "For a custom position, unlock and save, then drag the grip at the top right of the overlay. Use Preview overlay after saving to adjust placement without sending text.", 382, 69)
+	case 4:
+		s.combo(a, "inject", "On suggestion selection", c.Injection, 105, []string{"Simulated typing", "Clipboard paste", "Clipboard + launch EXE"})
+		s.edit(a, "speech", "Speech application (.exe)", c.SpeechEXE, 160, 324, 0)
+		s.make(a, "BUTTON", "Browse…", 0x10000, 116, 618, 160, 82, 31, true)
+		s.note(a, "Clipboard + launch EXE copies the COMPLETE chosen button text, starts the configured executable with no arguments, and does NOT type or paste into Communicator 5. The EXE must read the Windows clipboard itself.", 219, 73)
+		s.note(a, "Choose your clipboard-to-speech app (not an installer). Each selection launches it once. An app that stays running may need its own single-instance / notification behavior. Test with a safe phrase.", 314, 65)
+		s.note(a, "The clipboard is replaced. The text is not automatically spoken by AAC Link. Standard typing/paste modes still require the AAC app to accept Windows input.", 398, 60)
 	}
 }
 func formatDuration(n int, unit string) string {
@@ -192,7 +199,7 @@ func (s *settingsWindow) capture() {
 		p.Hotkey, p.Timeout, p.Cooldown, p.CloseSide, p.LargeClose, p.Target = t("hotkey"), duration("timeout", timeouts), duration("delay", cooldowns), chosen("side", []string{"Left", "Right"}), selected("large"), t("target")
 	case 2:
 		p.Mode = chosen("mode", modes)
-		p.Injection = chosen("inject", []string{"Simulated typing", "Clipboard paste"})
+
 		p.Engine = chosen("engine", engines)
 		p.Space, p.Punctuation, p.CloseAfter, p.Cloud = selected("space"), selected("punct"), selected("hide"), selected("cloud")
 		p.Model, s.deep, s.grok = t("model"), strings.TrimSpace(t("deep")), strings.TrimSpace(t("grok"))
@@ -200,6 +207,8 @@ func (s *settingsWindow) capture() {
 		p.Position, p.Theme, p.Lock = chosen("position", positions), chosen("theme", themes), selected("lock")
 		p.KeyboardHeight = n("keyboard", p.KeyboardHeight)
 		p.Height, p.Font, p.Gap = int(send(s.items["height"], 0x400, 0, 0)), int(send(s.items["font"], 0x400, 0, 0)), int(send(s.items["gap"], 0x400, 0, 0))
+	case 4:
+		p.Injection, p.SpeechEXE = chosen("inject", []string{"Simulated typing", "Clipboard paste", "Clipboard + launch EXE"}), t("speech")
 	}
 }
 
@@ -268,6 +277,19 @@ func (s *settingsWindow) browseFolder() {
 	}
 }
 
+func (s *settingsWindow) browseSpeechEXE() {
+	b := make([]uint16, 4096)
+	fill16(b, textWin(s.items["speech"]))
+	filter := utf16.Encode([]rune("Windows applications (*.exe)\x00*.exe\x00\x00"))
+	of := openFilename{Owner: s.hwnd, Filter: &filter[0], Index: 1, File: &b[0], MaxFile: uint32(len(b)), Title: wp("Choose a clipboard-to-speech executable"), Flags: 0x1000 | 0x800 | 0x8 | 0x80000}
+	of.Size = uint32(unsafe.Sizeof(of))
+	if win(dialog, "GetOpenFileNameW", ptr(&of)) != 0 {
+		i := slices.Index(b, uint16(0))
+		if i < 0 { i = len(b) }
+		setText(s.items["speech"], string(utf16.Decode(b[:i])))
+	}
+}
+
 func (a *app) persist() {
 	s := a.settings
 	s.capture()
@@ -276,6 +298,12 @@ func (a *app) persist() {
 		return
 	}
 	next := normalize(s.s)
+	if next.Injection == "Clipboard + launch EXE" {
+		if err := validateSpeechEXE(next.SpeechEXE); err != nil {
+			msg(s.hwnd, "Choose speech EXE", err.Error())
+			return
+		}
+	}
 	next.X, next.Y, next.HasPosition = a.s.X, a.s.Y, a.s.HasPosition
 	var e error
 	next.DeepSeekSecret, e = protect(s.deep, true)
@@ -365,7 +393,7 @@ func settingsWnd(hwnd, message, w, l uintptr) uintptr {
 			break
 		}
 		switch id {
-		case 101, 102, 103, 104:
+		case 101, 102, 103, 104, 105:
 			s.capture()
 			s.openPage(a, int(id)-101)
 			return 0
@@ -385,6 +413,9 @@ func settingsWnd(hwnd, message, w, l uintptr) uintptr {
 			return 0
 		case 113:
 			s.browse()
+			return 0
+		case 116:
+			s.browseSpeechEXE()
 			return 0
 		case 115:
 			s.browseFolder()

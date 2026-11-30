@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -316,7 +317,7 @@ func (a *app) toggle(preview bool) {
 		a.poll()
 	}
 	d := foreground()
-	if !preview && (d.root == 0 || d.pid == uint32(win(kernel, "GetCurrentProcessId")) || d.focus == 0 ||
+	if !preview && (d.root == 0 || d.pid == uint32(win(kernel, "GetCurrentProcessId")) || (d.focus == 0 && a.s.Injection != "Clipboard + launch EXE") ||
 		(a.s.Target != "" && !strings.Contains(strings.ToLower(d.title), strings.ToLower(a.s.Target)))) {
 		a.balloon("No matching AAC window", "Focus the AAC message bar, then use your shortcut.")
 		return
@@ -554,19 +555,51 @@ func (a *app) selectSuggestion(i int) {
 		return
 	}
 	draft, ok := readDraft(a.target)
-	if a.current[i].Word && (draft != a.shownDraft || ok != a.draftReadable) {
+	if a.s.Injection != "Clipboard + launch EXE" && a.current[i].Word && (draft != a.shownDraft || ok != a.draftReadable) {
 		a.draft, a.draftReadable = draft, ok
 		a.flash("Draft changed. Move off the bar to refresh, then choose again.")
 		a.refresh()
 		return
 	}
 	v := insertion(a.current[i], draft, a.s.Space, a.s.Punctuation)
+	if a.s.Injection == "Clipboard + launch EXE" {
+		// This mode speaks the complete visible choice, not the remaining
+		// characters of a partially typed AAC draft.
+		v = a.current[i].Text
+	}
 	if v == "" {
 		a.flash("No matching completion. Try another suggestion.")
 		return
 	}
 	if !a.target.same(foreground()) {
 		a.hide()
+		return
+	}
+	if a.s.Injection == "Clipboard + launch EXE" {
+		if a.s.SpeechEXE == "" {
+			a.flash("Choose a speech executable in Settings > Output.")
+			return
+		}
+		if err := validateSpeechEXE(a.s.SpeechEXE); err != nil {
+			a.flash("Speech app not available. Check Settings > Output.")
+			return
+		}
+		if !copyText(a.hwnd, v) {
+			a.flash("Clipboard unavailable; speech app was not started.")
+			return
+		}
+		cmd := exec.Command(a.s.SpeechEXE)
+		if err := cmd.Start(); err != nil {
+			a.flash("Could not start speech app. Check its EXE path.")
+			return
+		}
+		_ = cmd.Process.Release()
+		if a.s.CloseAfter {
+			a.hide()
+		} else {
+			a.opened = time.Now()
+			a.flash("Copied selection and launched speech app")
+		}
 		return
 	}
 	inserted := false

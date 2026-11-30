@@ -178,6 +178,12 @@ func typeText(v string) bool {
 	return sendInputs(a)
 }
 func pasteText(hwnd uintptr, v string, target destination) bool {
+	return copyText(hwnd, v) && target.same(foreground()) && sendInputs([]input{keyInput(0x11, 0, 0), keyInput('V', 0, 0), keyInput('V', 0, 2), keyInput(0x11, 0, 2)})
+}
+
+// Writes UTF-16 text without sending Ctrl+V or changing keyboard focus.
+// The clipboard retains the selection so an external speech EXE can read it.
+func copyText(hwnd uintptr, v string) bool {
 	buf := utf16.Encode([]rune(v + "\x00"))
 	if u("OpenClipboard", hwnd) == 0 {
 		return false
@@ -203,7 +209,7 @@ func pasteText(hwnd uintptr, v string, target destination) bool {
 		win(kernel, "GlobalFree", h)
 	}
 	u("CloseClipboard")
-	return success && target.same(foreground()) && sendInputs([]input{keyInput(0x11, 0, 0), keyInput('V', 0, 0), keyInput('V', 0, 2), keyInput(0x11, 0, 2)})
+	return success
 }
 func modifiersDown() bool {
 	for _, k := range []uintptr{0x10, 0x11, 0x12, 0x5b, 0x5c} {

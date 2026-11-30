@@ -20,7 +20,7 @@ var timeouts = []string{"Off", "10 seconds", "15 seconds", "30 seconds"}
 var cooldowns = []string{"Off", "250 ms", "500 ms", "1000 ms"}
 
 type settings struct {
-	Source, Folder                                                                         string
+	Source, Folder, SpeechEXE                                                            string
 	Path, Unit, Hotkey, Mode, Injection, Position, Theme, CloseSide, Target, Engine, Model string
 	Poll, Context, Timeout, Cooldown, Height, Font, Gap, KeyboardHeight                    int
 	X, Y                                                                                   int
@@ -47,7 +47,8 @@ func normalize(s settings) settings {
 	}
 	s.Unit = selectString(s.Unit, d.Unit, []string{"sentences", "words"})
 	s.Mode = selectString(s.Mode, d.Mode, modes)
-	s.Injection = selectString(s.Injection, d.Injection, []string{"Simulated typing", "Clipboard paste"})
+	s.Injection = selectString(s.Injection, d.Injection, []string{"Simulated typing", "Clipboard paste", "Clipboard + launch EXE"})
+	s.SpeechEXE = strings.Trim(strings.TrimSpace(s.SpeechEXE), "\"")
 	s.Position = selectString(s.Position, d.Position, positions)
 	s.Theme = selectString(s.Theme, d.Theme, themes)
 	s.CloseSide = selectString(s.CloseSide, d.CloseSide, []string{"Left", "Right"})
