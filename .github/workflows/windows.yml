@@ -48,13 +48,32 @@ jobs:
           name: AACLink-Windows-x64
           path: dist/*
           if-no-files-found: error
-      - name: Publish daily transcript preview if not already released
+      - name: Publish and verify v0.1.2 speech preview
         if: github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view v0.1.2-preview --repo "${{ github.repository }}" 2>$null
-          if ($LASTEXITCODE -eq 0) { exit 0 }
-          gh release create v0.1.1-preview dist/AACLink.exe dist/SHA256SUMS.txt --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "AAC Link v0.1.1 preview" --notes-file docs/speech-release-notes.md --prerelease
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $repo = "${{ github.repository }}"
+          $sha = "${{ github.sha }}"
+          $tag = "v0.1.2-preview"
+          $exe = "dist/AACLink.exe"
+          if (!(Test-Path $exe) -or (Get-Item $exe).Length -lt 100KB) {
+            throw "The build did not produce a usable Windows EXE."
+          }
+          gh release view $tag --repo $repo --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            $tagSha = gh api "repos/$repo/git/ref/tags/$tag" --jq '.object.sha'
+            if ($LASTEXITCODE -ne 0 -or $tagSha.Trim() -ne $sha) {
+              throw "Existing release $tag does not point at this build ($sha). Refusing to describe it as current."
+            }
+            gh release upload $tag $exe dist/SHA256SUMS.txt --repo $repo --clobber
+          } else {
+            gh release create $tag $exe dist/SHA256SUMS.txt --repo $repo --target $sha --title "AAC Link v0.1.2 preview (Communicator 5 speech output)" --notes-file docs/speech-release-notes.md --prerelease
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Release publication failed." }
+          $asset = gh release view $tag --repo $repo --json assets --jq '.assets[] | select(.name == "AACLink.exe") | .name'
+          if ($LASTEXITCODE -ne 0 -or $asset.Trim() -ne "AACLink.exe") {
+            throw "Release $tag is missing AACLink.exe."
+          }
+          Write-Host "Verified $tag contains AACLink.exe built from commit $sha"
